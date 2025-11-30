@@ -1,0 +1,54 @@
+{
+  "scene_id": "scene_demo",
+  "frame_index": 5,
+  "time": 0.5555555555555556,
+  "image_height": 128,
+  "image_width": 256,
+  "variants": {
+    "ground_truth": {
+      "path": "real_ablation_outputs_demo/scene_demo/scene_demo_frame0005_gt.png"
+    },
+    "tgs_full": {
+      "path": "real_ablation_outputs_demo/scene_demo/scene_demo_frame0005_tgs.png",
+      "l1_error": 0.31830039620399475,
+      "psnr_mean": 0.14965825031201044,
+      "psnr_std": 0.0039029308186439944,
+      "ssim_mean": 0.0,
+      "ssim_std": 0.0,
+      "lpips_mean": 0.0,
+      "lpips_std": 0.0
+    },
+    "no_gate": {
+      "path": "real_ablation_outputs_demo/scene_demo/scene_demo_frame0005_no_gate.png",
+      "l1_error": 0.3183005750179291,
+      "psnr_mean": 0.14965842167536417,
+      "psnr_std": 0.0039029545258260495,
+      "ssim_mean": 0.0,
+      "ssim_std": 0.0,
+      "lpips_mean": 0.0,
+      "lpips_std": 0.0
+    },
+    "no_ncf": {
+      "path": "real_ablation_outputs_demo/scene_demo/scene_demo_frame0005_no_ncf.png",
+      "l1_error": 0.33638623356819153,
+      "psnr_mean": 0.16162192821502686,
+      "psnr_std": 0.0003444346004176936,
+      "ssim_mean": 0.0,
+      "ssim_std": 0.0,
+      "lpips_mean": 0.0,
+      "lpips_std": 0.0
+    }
+  },
+  "temporal_metrics": {
+    "tLPIPS": {
+      "tgs_full": 0.0,
+      "no_gate": 0.0,
+      "no_ncf": 0.0
+    },
+    "flicker": {
+      "tgs_full": 0.01775579936802387,
+      "no_gate": 0.017755797132849693,
+      "no_ncf": 0.00152587890625
+    }
+  }
+}

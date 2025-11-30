@@ -1,0 +1,56 @@
+\documentclass[tikz]{standalone}
+\usepackage{tikz}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usetikzlibrary{positioning,shapes,arrows,decorations.pathreplacing}
+
+\begin{document}
+\begin{tikzpicture}[>=stealth,
+    block/.style={rectangle, draw, fill=blue!20, text width=2.5cm, text centered, rounded corners, minimum height=1cm},
+    input/.style={rectangle, draw, fill=green!20, text width=2cm, text centered, rounded corners, minimum height=0.8cm},
+    output/.style={rectangle, draw, fill=red!20, text width=2cm, text centered, rounded corners, minimum height=0.8cm}]
+
+    % Input layer
+    \node[input] (pos) {3D Position\\$\mathbf{x} \in \mathbb{R}^3$};
+    \node[input, below=0.5cm of pos] (time) {Time\\$t \in \mathbb{R}$};
+    
+    % Encoding
+    \node[block, right=1.5cm of pos] (posenc) {Positional\\Encoding\\$\gamma(\mathbf{x})$};
+    \node[block, right=1.5cm of time] (timeenc) {Temporal\\Encoding\\$\gamma(t)$};
+    
+    % Concatenation
+    \node[block, right=2cm of posenc, yshift=-0.75cm] (concat) {Concatenate\\$[\gamma(\mathbf{x}), \gamma(t)]$};
+    
+    % MLP layers
+    \node[block, right=2cm of concat] (mlp1) {Linear + ReLU\\$\mathbf{h}_1$};
+    \node[block, right=1.5cm of mlp1] (mlp2) {Linear + ReLU\\$\mathbf{h}_2$};
+    \node[block, right=1.5cm of mlp2] (skip) {Skip Connection\\$[\mathbf{h}_3, \gamma]$};
+    \node[block, right=2cm of skip] (attn) {Self-Attention\\(Optional)};
+    \node[block, right=2cm of attn] (mlpn) {Linear + ReLU\\$\mathbf{h}_N$};
+    
+    % Output
+    \node[output, right=2cm of mlpn] (motion) {Motion Vector\\$\mathbf{v} \in \mathbb{R}^3$};
+    \node[output, below=0.5cm of motion] (conf) {Confidence\\$c \in [0,1]$};
+    
+    % Arrows
+    \draw[->] (pos) -- (posenc);
+    \draw[->] (time) -- (timeenc);
+    \draw[->] (posenc) -- (concat);
+    \draw[->] (timeenc) -- (concat);
+    \draw[->] (concat) -- (mlp1);
+    \draw[->] (mlp1) -- (mlp2);
+    \draw[->] (mlp2) -- (skip);
+    \draw[->] (skip) -- (attn);
+    \draw[->] (attn) -- (mlpn);
+    \draw[->] (mlpn) -- (motion);
+    \draw[->] (mlpn) -- (conf);
+    
+    % Skip connection arrow
+    \draw[->] (concat) to[bend left=45] (skip);
+    
+    % Labels
+    \node[above=0.2cm of posenc] {\small Sinusoidal};
+    \node[above=0.2cm of timeenc] {\small Encoding};
+    
+\end{tikzpicture}
+\end{document}

@@ -1,0 +1,41 @@
+\documentclass{standalone}
+\usepackage{tikz}
+\usepackage{xcolor}
+
+\begin{document}
+\begin{tikzpicture}[scale=0.8]
+  % Canonical Gaussians box
+  \draw[thick, fill=blue!20] (0,0) rectangle (3,2);
+  \node at (1.5,1) {\small\textbf{Canonical}};
+  \node at (1.5,0.5) {\small\textbf{3D Gaussians}};
+  
+  % Arrow to NCF
+  \draw[thick, ->] (3.2,1) -- (4.8,1);
+  \node at (4,1.3) {\tiny time $t$};
+  
+  % NCF box  
+  \draw[thick, fill=green!20] (5,0) rectangle (8,2);
+  \node at (6.5,1.3) {\small\textbf{Neural}};
+  \node at (6.5,0.9) {\small\textbf{Correspondence}};
+  \node at (6.5,0.5) {\small\textbf{Field}};
+  
+  % Arrow to warped
+  \draw[thick, ->] (8.2,1) -- (9.8,1);
+  \node at (9,1.3) {\tiny motion + conf.};
+  
+  % Warped Gaussians box
+  \draw[thick, fill=red!20] (10,0) rectangle (13,2);
+  \node at (11.5,1.3) {\small\textbf{Warped}};
+  \node at (11.5,0.9) {\small\textbf{Gaussians}};
+  \node at (11.5,0.5) {\small at time $t$};
+  
+  % Arrow to rendered
+  \draw[thick, ->] (13.2,1) -- (14.8,1);
+  
+  % Rendered image box
+  \draw[thick, fill=yellow!20] (15,0) rectangle (18,2);
+  \node at (16.5,1.3) {\small\textbf{Rendered}};
+  \node at (16.5,0.9) {\small\textbf{Image}};
+  \node at (16.5,0.5) {\small $\hat{I}_t$};
+\end{tikzpicture}
+\end{document}

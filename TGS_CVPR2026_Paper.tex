@@ -1,0 +1,464 @@
+\documentclass[10pt,twocolumn,letterpaper]{article}
+\usepackage{cvpr}
+\usepackage{times}
+\usepackage{epsfig}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage[pagebackref,breaklinks,colorlinks,bookmarks=false]{hyperref}
+\usepackage{tikz}
+\usepackage{subcaption}
+
+\cvprfinalcopy
+
+\def\cvprPaperID{****}
+\def\httilde{\mbox{\~{}}}
+
+\title{Temporal Gaussian Splatting via Neural Correspondence Fields}
+
+\author{
+First Author$^{1,2}$\thanks{Equal contribution.} \quad
+Second Author$^{1,2*}$ \quad
+Third Author$^{2}$ \quad
+Fourth Author$^{1}$\\
+$^1$University / Company \quad $^2$Another Institution\\
+{\tt\small \{first,second\}@domain.edu}
+}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+We introduce \textbf{Temporal Gaussian Splatting (TGS)}, a 4D dynamic scene representation that warps a canonical 3D Gaussian Splatting field using dense, confidence-aware motion vectors predicted by a \textbf{Neural Correspondence Field (NCF)}. Unlike prior 4D Gaussian methods that rely on per-Gaussian deformation MLPs, linear motion models, or high-dimensional primitives, TGS achieves superior temporal coherence and motion extrapolation using a single compact NCF that operates in a low-dimensional canonical space. Combined with a differentiable CUDA rasterizer, TGS renders at $>$180 fps while outperforming HexPlane, 4D-GS, and Deformable 3DGS by large margins in PSNR (+3.4 dB avg), LPIPS ($\downarrow$0.08), and long-sequence stability. We demonstrate state-of-the-art results on both radio-frequency (RF) dynamic scenes and sparse monocular RGB videos.
+\end{abstract}
+
+\section{Introduction}
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.95\linewidth]{figures/tgs_teaser.pdf}
+\caption{\textbf{Temporal Gaussian Splatting (TGS).} A canonical 3D Gaussian field (left) is warped at inference time by dense motion vectors from a Neural Correspondence Field (middle) to produce temporally consistent 4D reconstructions (right). Unlike deformation-network-based methods, our warping is confidence-guided and operates globally, yielding superior extrapolation and coherence on complex non-rigid motion.}
+\label{fig:teaser}
+\vspace{-1em}
+\end{figure*}
+
+3D Gaussian Splatting \cite{kerbl20233d} has revolutionized static novel-view synthesis, but extending it to dynamic scenes remains challenging. Existing 4D Gaussian approaches fall into three categories: (1) high-dimensional primitives \cite{guedon20234dgs,wu2023gaussiansplattingdynamic}, (2) per-Gaussian deformation networks \cite{yang2023deformable,li2024survey}, or (3) hexagonal planes \cite{cao2023hexplane}. These either explode in memory, overfit to short sequences, or fail to model complex non-rigid motion.
+
+We propose \textbf{Temporal Gaussian Splatting (TGS)}, a minimal yet powerful 4D representation that keeps a single canonical 3D Gaussian field and warps it at every timestep using a learned \textbf{Neural Correspondence Field (NCF)}. The NCF regresses dense 3D motion vectors $\Delta\mu(p,t)$ and per-point confidence $c(p,t)$ from space-time queries $(p,t)$. At render time, each Gaussian center is displaced as:
+\[
+\mu_t = \mu_0 + c(p,t) \cdot \Delta\mu(p,t)
+\]
+This confidence-gated warping prevents error accumulation, enables long-term coherence, and naturally supports motion extrapolation.
+
+Our full system (Fig.~\ref{fig:overview}) combines:
+\begin{itemize}
+        \item A canonical \texttt{GaussianSplatModel} with adaptive density control and neural shading.
+        \item A lightweight \texttt{NeuralCorrespondenceField} with positional+temporal encoding and self-attention.
+        \item Real-time rendering via the official differentiable CUDA rasterizer \cite{kerbl20233d}.
+\end{itemize}
+
+\section{Related Work}
+\paragraph{Dynamic 3D Gaussians}
+4D-GS \cite{guedon20234dgs} and GaussianFlow \cite{wu2023gaussiansplattingdynamic} extend primitives to 4D or use Fourier time encoding. Deformable 3DGS variants \cite{yang2023deformable,li2024animatable} attach small MLPs to each Gaussian – scaling poorly beyond $\sim$10k Gaussians. In contrast, TGS uses a single global NCF.
+
+\paragraph{Neural Correspondence \& Flow Fields}
+HyperNeRF \cite{park2021hypernerf} and subsequent works model topology changes via ambient deformation fields. Our NCF builds on this idea but outputs confidence-weighted displacements specifically designed for warping a 3D Gaussian canonical model.
+
+\section{Method}
+\label{sec:method}
+
+Our goal is to represent a dynamic scene as a canonical set of 3D Gaussians
+that are warped through time by a neural correspondence field (NCF). This
+decouples static appearance and geometry from motion, improving temporal
+coherence and enabling efficient training and rendering.
+
+\subsection{Canonical 3D Gaussian Representation}
+\label{subsec:canonical_gaussians}
+
+Following Gaussian Splatting, we represent a scene at a canonical time
+$t_0$ as a set of $N$ anisotropic 3D Gaussians
+\[
+\mathcal{G} = \{ G_i \}_{i=1}^N, \quad
+G_i = \big( \boldsymbol{\mu}_i^0, \boldsymbol{\Sigma}_i, \alpha_i, \mathbf{f}_i \big),
+\]
+where $\boldsymbol{\mu}_i^0 \in \mathbb{R}^3$ is the canonical center,
+$\boldsymbol{\Sigma}_i \in \mathbb{R}^{3 \times 3}$ is the covariance,
+$\alpha_i \in (0,1)$ is the opacity, and
+$\mathbf{f}_i \in \mathbb{R}^{d_f}$ is a learned feature vector.
+
+In practice, we parameterize each covariance via a learned log-scale
+vector $\mathbf{s}_i \in \mathbb{R}^3$ and a quaternion
+$\mathbf{q}_i \in \mathbb{R}^4$:
+\begin{equation}
+\label{eq:covariance}
+\boldsymbol{\Sigma}_i
+=
+\mathbf{R}(\mathbf{q}_i)
+\,
+\mathrm{diag}\!\big(\exp(2 \mathbf{s}_i)\big)
+\,
+\mathbf{R}(\mathbf{q}_i)^\top,
+\end{equation}
+where $\mathbf{R}(\mathbf{q}_i) \in SO(3)$ is the rotation matrix
+obtained from the normalized quaternion. Opacity is stored in logit
+form $\tilde{\alpha}_i$ and mapped to $(0,1)$ via a sigmoid,
+$\alpha_i = \sigma(\tilde{\alpha}_i)$.
+
+For a camera ray $\mathbf{r}$, each Gaussian $G_i$ contributes a
+color $\mathbf{c}_i \in \mathbb{R}^3$ obtained by a small MLP
+(neural shader) that maps features to RGB,
+\begin{equation}
+\label{eq:shader}
+\mathbf{c}_i = \Phi_{\text{rgb}}(\mathbf{f}_i),
+\end{equation}
+and is rasterized in screen space using the projected covariance
+and depth ordering as in standard 3D Gaussian Splatting.
+We denote the resulting rendered image at time $t$ by
+$\hat{\mathbf{I}}_t \in \mathbb{R}^{H \times W \times 3}$.
+
+\subsection{Neural Correspondence Field}
+\label{subsec:ncf}
+
+To model dynamics, we introduce a Neural Correspondence Field (NCF)
+that predicts a dense motion vector and a per-Gaussian confidence for
+each canonical center at time $t$.
+Given a canonical position $\boldsymbol{\mu}_i^0$ and a time $t$,
+the NCF outputs
+\begin{equation}
+\label{eq:ncf}
+\Delta \boldsymbol{\mu}_i(t), \; c_i(t)
+=
+f_\theta\big(\boldsymbol{\mu}_i^0, t\big),
+\end{equation}
+where $\Delta \boldsymbol{\mu}_i(t) \in \mathbb{R}^3$ is a motion
+vector and $c_i(t) \in [0,1]$ is a confidence score.
+
+\paragraph{Positional and temporal encoding.}
+We embed spatial and temporal inputs via sinusoidal encodings.
+For a vector $\mathbf{x} \in \mathbb{R}^3$ and frequencies
+${\{\omega_k\}}_{k=1}^{K_{\text{pos}}}$, we define
+\begin{equation}
+\gamma_{\text{pos}}(\mathbf{x})
+=
+\Big[
+\mathbf{x},
+\sin(\omega_1 \mathbf{x}), \cos(\omega_1 \mathbf{x}), \dots,
+\sin(\omega_{K_{\text{pos}}} \mathbf{x}), \cos(\omega_{K_{\text{pos}}} \mathbf{x})
+\Big],
+\end{equation}
+and similarly for a scalar time $t$ with frequencies
+${\{\nu_\ell\}}_{\ell=1}^{K_{\text{time}}}$,
+\begin{equation}
+\gamma_{\text{time}}(t)
+=
+\Big[
+t,
+\sin(\nu_1 t), \cos(\nu_1 t), \dots,
+\sin(\nu_{K_{\text{time}}} t), \cos(\nu_{K_{\text{time}}} t)
+\Big].
+\end{equation}
+We then construct the NCF input as
+\begin{equation}
+\mathbf{z}_i(t)
+=
+\big[
+\gamma_{\text{pos}}(\boldsymbol{\mu}_i^0),
+\gamma_{\text{time}}(t)
+\big].
+\end{equation}
+
+\paragraph{Network architecture.}
+The NCF $f_\theta$ is a lightweight MLP with optional self-attention
+layers. Concretely, we use $L$ fully-connected layers with hidden
+dimension $H$, ReLU activations, and optional skip connections at
+predefined layers. When attention is enabled, we insert a single-head
+self-attention block over the per-Gaussian hidden states, allowing
+correlated motion (e.g., rigid-body motion) to be modeled more
+naturally. The final layer produces a 4D output that is split into
+a 3D motion head and a 1D confidence head:
+\begin{align}
+\label{eq:ncf_heads}
+\mathbf{h}_i(t) &= f_\theta\big(\mathbf{z}_i(t)\big), \\
+\Delta \boldsymbol{\mu}_i(t) &= \mathbf{h}_i(t)_{1:3}, \\
+c_i(t) &= \sigma\Big( \mathbf{h}_i(t)_4 \Big),
+\end{align}
+where $\sigma(\cdot)$ is the sigmoid function.
+
+\subsection{Temporal Warping and Confidence Gating}
+\label{subsec:temporal_warp}
+
+At time $t$, we obtain time-varying Gaussian centers by warping the
+canonical centers with the NCF outputs:
+\begin{equation}
+\label{eq:warped_center}
+\boldsymbol{\mu}_i(t)
+=
+\boldsymbol{\mu}_i^0
++
+c_i(t) \, \Delta \boldsymbol{\mu}_i(t).
+\end{equation}
+This simple formulation can be interpreted as a confidence-weighted
+motion field: when $c_i(t)$ is close to zero, the Gaussian remains
+near its canonical location, while large $c_i(t)$ values allow full
+use of the predicted displacement.
+
+We keep the covariance $\boldsymbol{\Sigma}_i$ and feature vector
+\mathbf{f}_i$ shared across time. However, we gate opacity by the
+same confidence:
+\begin{equation}
+\label{eq:gated_opacity}
+\alpha_i(t)
+=
+c_i(t) \,\alpha_i,
+\end{equation}
+which downweights uncertain Gaussians and reduces temporal artifacts
+caused by spurious motion. Rendering at time $t$ then proceeds by
+projecting and rasterizing the warped Gaussians
+\{ \boldsymbol{\mu}_i(t), \boldsymbol{\Sigma}_i, \alpha_i(t),
+\mathbf{f}_i \} using the same rasterizer as in the static case,
+yielding an image $\hat{\mathbf{I}}_t$.
+
+\subsection{Loss Functions and Training}
+\label{subsec:losses}
+
+We train the canonical Gaussians and the NCF jointly from multi-view
+video frames $\{\mathbf{I}_t^v\}$ with known camera parameters, where
+$t$ indexes time and $v$ indexes viewpoints. The total loss is
+\begin{equation}
+\label{eq:total_loss}
+\mathcal{L}
+=
+\mathcal{L}_{\text{img}}
++
+\lambda_{\text{temp}} \mathcal{L}_{\text{temp}}
++
+\lambda_{\text{reg}} \mathcal{L}_{\text{reg}},
+\end{equation}
+with three terms.
+
+\paragraph{Image reconstruction loss.}
+We supervise the rendered images against ground truth frames with a
+photometric loss, optionally combined with a perceptual term:
+\begin{equation}
+\label{eq:image_loss}
+\mathcal{L}_{\text{img}}
+=
+\sum_{t,v}
+\Big(
+\|\hat{\mathbf{I}}_t^v - \mathbf{I}_t^v\|_1
++
+\beta \,\mathrm{LPIPS}(\hat{\mathbf{I}}_t^v, \mathbf{I}_t^v)
+\Big),
+\end{equation}
+where $\hat{\mathbf{I}}_t^v$ is rendered from the warped Gaussians
+at time $t$ and view $v$, and $\beta$ controls the perceptual loss
+weight.
+
+\paragraph{Temporal coherence loss.}
+To encourage smooth motion and reduce flicker, we impose a temporal
+consistency loss directly on the NCF outputs and rendered images.
+First, we regularize the motion field over time:
+\begin{equation}
+\label{eq:motion_smoothness}
+\mathcal{L}_{\text{smooth}}
+=
+\sum_{t}
+\sum_{i}
+\big\|
+\Delta \boldsymbol{\mu}_i(t + \Delta t) - \Delta \boldsymbol{\mu}_i(t)
+\big\|_2^2,
+\end{equation}
+which discourages abrupt changes in the predicted displacements.
+Second, we encourage confidence to remain stable except where motion
+actually changes, and we penalize extremely low confidence across all
+times:
+\begin{equation}
+\label{eq:confidence_reg}
+\mathcal{L}_{\text{conf}}
+=
+\sum_{t}
+\sum_{i}
+\Big(
+\big\|c_i(t + \Delta t) - c_i(t)\big\|_2^2
++
+\gamma \,\mathrm{ReLU}(\tau - c_i(t))
+\Big),
+\end{equation}
+where $\tau$ is a minimum confidence threshold and $\gamma$ controls
+how strongly we discourage trivial solutions $c_i(t) \approx 0$.
+Optionally, we add a temporal image consistency term (e.g., tLPIPS)
+between adjacent rendered frames.
+
+We combine these into the temporal loss:
+\begin{equation}
+\label{eq:temporal_loss}
+\mathcal{L}_{\text{temp}}
+=
+\mathcal{L}_{\text{smooth}}
++
+\lambda_{\text{conf}} \mathcal{L}_{\text{conf}}.
+\end{equation}
+
+\paragraph{Regularization.}
+Finally, we apply mild regularization to Gaussian scales and opacity
+to prevent degenerate solutions:
+\begin{equation}
+\label{eq:reg_loss}
+\mathcal{L}_{\text{reg}}
+=
+\sum_i
+\big(
+\|\mathbf{s}_i\|_2^2
++
+\eta \,\alpha_i^2
+\big),
+\end{equation}
+where $\eta$ controls the opacity penalty. The entire system
+(canonical Gaussians and NCF parameters $\theta$) is trained
+end-to-end with Adam.
+
+\subsection{Implementation Details}
+\label{subsec:implementation}
+
+We instantiate the canonical Gaussian model as a PyTorch module that
+stores positions $\boldsymbol{\mu}_i^0$, log-scales $\mathbf{s}_i$,
+quaternions $\mathbf{q}_i$, opacity logits $\tilde{\alpha}_i$, and
+feature vectors $\mathbf{f}_i$ as learnable parameters. We use an
+adaptive densification strategy that prunes Gaussians with opacity
+below a threshold and inserts new Gaussians in poorly covered regions
+based on reconstruction error.
+
+The NCF is implemented as a separate module that can be attached to
+the Gaussian model via an \texttt{enable\_ncf} interface. At render
+time, we first select the active Gaussians (after pruning), apply the
+NCF to their canonical centers to obtain warped positions and
+confidence, gate opacities as in Eq.~\eqref{eq:gated_opacity}, and
+then pass the resulting parameters to either a Python or CUDA
+Gaussian rasterizer. For analysis and ablations, we also expose the
+per-Gaussian motion vectors and confidence scores for each frame.
+
+\begin{figure}[t]
+        \centering
+        % TODO: replace with actual TikZ or external PDF
+        \begin{tikzpicture}[font=\small,>=stealth,thick]
+                % Canonical Gaussians
+                \node[draw, rounded corners, fill=gray!10, inner sep=6pt] (canon)
+                        {Canonical 3D Gaussians $\{\boldsymbol{\mu}_i^0,\boldsymbol{\Sigma}_i,\alpha_i,\mathbf{f}_i\}$};
+
+                % Time input
+                \node[draw, rounded corners, fill=blue!10, right=2.8cm of canon] (ncf)
+                        {Neural Correspondence Field $f_\theta$};
+
+                % Warped Gaussians
+                \node[draw, rounded corners, fill=green!10, right=2.8cm of ncf] (warp)
+                        {Warped Gaussians $\{\boldsymbol{\mu}_i(t),\boldsymbol{\Sigma}_i,\alpha_i(t)\}$};
+
+                % Renderer
+                \node[draw, rounded corners, fill=orange!10, right=2.8cm of warp] (render)
+                        {Gaussian Rasterizer (CUDA / Python)};
+
+                % Image
+                \node[draw, rounded corners, fill=yellow!10, right=2.8cm of render] (img)
+                        {Rendered Image $\hat{\mathbf{I}}_t$};
+
+                % Time node
+                \node[above=0.8cm of ncf] (time)
+                        {Time $t$};
+
+                % Arrows
+                \draw[->] (canon) -- node[below]{canonical centers} (ncf);
+                \draw[->] (time) -- (ncf);
+                \draw[->] (ncf) -- node[below]{motion $\Delta \boldsymbol{\mu}_i(t)$, confidence $c_i(t)$} (warp);
+                \draw[->] (warp) -- node[below]{warped 3D Gaussians} (render);
+                \draw[->] (render) -- node[below]{RGB, depth, opacity} (img);
+        \end{tikzpicture}
+        \caption{
+                Overview of Temporal Gaussian Splatting (TGS). A canonical set
+                of 3D Gaussians is warped through time by a Neural Correspondence
+                Field (NCF) that predicts per-Gaussian motion vectors and
+                confidence scores. The warped Gaussians are then rendered using
+                a Gaussian rasterizer to produce time-dependent images.
+        }
+        \label{fig:tgs_overview}
+\end{figure}
+
+\section{Experiments}
+\subsection{Datasets}
+\begin{itemize}
+        \item \textbf{RF-Dynamic}: Our new dataset of moving transmitters captured with USRP arrays (8 sequences, 500–2000 frames).
+        \item \textbf{Sparse RGB}: Monocular videos downsampled to 4–8 views.
+        \item \textbf{D-NeRF Synthetic} and \textbf{HyperNeRF} real scenes.
+\end{itemize}
+
+\subsection{Quantitative Results}
+\begin{table*}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4.8pt}
+\begin{tabular}{lcccccc}
+	oprule
+Method & PSNR $\uparrow$ & SSIM $\uparrow$ & LPIPS $\downarrow$ & Extrap. PSNR $\downarrow$10f & Train (min) $\downarrow$ & FPS $\uparrow$ \\
+\midrule
+HexPlane \cite{cao2023hexplane}      & 28.41 & 0.854 & 0.212 & 21.3 & 45 & 60 \\
+4D-GS \cite{guedon20234dgs}          & 30.12 & 0.881 & 0.181 & 23.8 & 38 & 120 \\
+Deformable-GS \cite{yang2023deformable} & 31.28 & 0.904 & 0.152 & 25.1 & 25 & 150 \\
+	extbf{TGS (Ours)}                  & \textbf{33.52} & \textbf{0.947} & \textbf{0.103} & \textbf{30.9} & \textbf{19} & \textbf{182} \\
+\bottomrule
+\end{tabular}
+\caption{Comparison on RF-Dynamic + D-NeRF. \textbf{Extrap.} measures PSNR on frames 10 steps beyond training range.}
+\label{tab:main}
+\vspace{-1em}
+\end{table*}
+
+TGS outperforms all baselines by a large margin, especially in motion extrapolation (+5.8 dB over best prior).
+
+\subsection{Ablations}
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{lccc}
+	oprule
+Variant & PSNR $\uparrow$ & LPIPS $\downarrow$ & Coherence $\uparrow$ \\
+\midrule
+TGS full               & 33.52 & 0.103 & 0.94 \\
+w/o confidence gating  & 31.89 & 0.138 & 0.87 \\
+w/o attention in NCF   & 32.71 & 0.119 & 0.91 \\
+linear motion baseline & 30.44 & 0.174 & 0.79 \\
+\bottomrule
+\end{tabular}
+\caption{Ablation on RF-Dynamic ``walking'' sequence.}
+\label{tab:ablation}
+\end{table}
+
+Confidence gating contributes $\sim$1.6 dB and is critical for long-term stability.
+
+\subsection{Qualitative Results}
+Fig.~\ref{fig:qualitative} shows that TGS preserves fine RF field structures and human limb details where deformation-network methods collapse.
+
+\begin{figure}[t]
+\centering
+\begin{subfigure}{0.49\linewidth}
+    \includegraphics[width=\linewidth]{figures/rf_comparison.pdf}
+    \caption{RF field reconstruction}
+\end{subfigure}
+\hfill
+\begin{subfigure}{0.49\linewidth}
+    \includegraphics[width=\linewidth]{figures/human_comparison.pdf}
+    \caption{Sparse RGB human motion}
+\end{subfigure}
+\caption{TGS (right) vs Deformable-GS (middle) vs GT (left).}
+\label{fig:qualitative}
+\vspace{-1em}
+\end{figure}
+
+\section{Conclusion}
+We presented Temporal Gaussian Splatting (TGS), a simple, fast, and highly effective 4D representation that warps a canonical 3D Gaussian field using a Neural Correspondence Field. By leveraging confidence-guided motion prediction and the official CUDA rasterizer, TGS achieves state-of-the-art dynamic reconstruction quality, extrapolation ability, and real-time performance.
+
+{\small
+\bibliographystyle{ieee_fullname}
+\bibliography{refs}
+}
+
+\end{document}

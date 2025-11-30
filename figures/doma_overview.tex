@@ -1,0 +1,56 @@
+\documentclass[tikz]{standalone}
+\usepackage{tikz}
+\usepackage{amsmath}
+\usetikzlibrary{positioning,shapes,arrows,decorations.pathreplacing,fit}
+
+\begin{document}
+\begin{tikzpicture}[>=stealth,
+    block/.style={rectangle, draw, fill=blue!20, text width=2cm, text centered, rounded corners, minimum height=1cm},
+    rfblock/.style={rectangle, draw, fill=orange!20, text width=2cm, text centered, rounded corners, minimum height=1cm},
+    ncfblock/.style={rectangle, draw, fill=green!20, text width=2cm, text centered, rounded corners, minimum height=1cm},
+    detector/.style={rectangle, draw, fill=red!20, text width=2cm, text centered, rounded corners, minimum height=1cm}]
+
+    % Input RF voxel sequence
+    \node[rfblock] (rf1) {RF Voxel\\$t=1$};
+    \node[rfblock, right=0.5cm of rf1] (rf2) {RF Voxel\\$t=2$};
+    \node[rfblock, right=0.5cm of rf2] (rfdots) {$\cdots$};
+    \node[rfblock, right=0.5cm of rfdots] (rfT) {RF Voxel\\$t=T$};
+    
+    % NCF processing
+    \node[ncfblock, below=1.5cm of rf2] (ncf) {Neural\\Correspondence\\Field (NCF)};
+    
+    % Feature extraction and embedding
+    \node[block, below=1cm of ncf] (embed) {Position \&\\Time\\Embedding};
+    
+    % Transformer encoder
+    \node[block, below=1cm of embed] (transformer) {Transformer\\Encoder\\(Temporal)};
+    
+    % Detection heads
+    \node[detector, below left=1cm and -1cm of transformer] (detection) {Detection\\Head};
+    \node[detector, below right=1cm and -1cm of transformer] (classification) {Classification\\Head};
+    
+    % Outputs
+    \node[below=0.8cm of detection] (boxes) {3D Bounding\\Boxes};
+    \node[below=0.8cm of classification] (classes) {Object\\Classes};
+    
+    % Connections
+    \draw[->] (rf1) -- (ncf);
+    \draw[->] (rf2) -- (ncf);
+    \draw[->] (rfT) -- (ncf);
+    
+    \draw[->] (ncf) -- node[right] {Motion \& Confidence} (embed);
+    \draw[->] (embed) -- (transformer);
+    \draw[->] (transformer) -- (detection);
+    \draw[->] (transformer) -- (classification);
+    \draw[->] (detection) -- (boxes);
+    \draw[->] (classification) -- (classes);
+    
+    % Group RF inputs
+    \node[draw, dashed, fit=(rf1)(rf2)(rfdots)(rfT), label=above:RF Sequence Input] (rfgroup) {};
+    
+    % Side annotations
+    \node[left=3cm of ncf] (motion) {Per-point Motion:\\$\mathbf{v}(\mathbf{x},t)$\\Confidence: $c(\mathbf{x},t)$};
+    \draw[->] (motion) -- (ncf);
+    
+\end{tikzpicture}
+\end{document}

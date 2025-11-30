@@ -1,0 +1,23 @@
+{
+  "frame_index": 120,
+  "time": 0.6703910614525139,
+  "image_height": 128,
+  "image_width": 256,
+  "variants": {
+    "ground_truth": {
+      "path": "tgs_toy_outputs/ablation_frame120_gt.png"
+    },
+    "tgs_full": {
+      "path": "tgs_toy_outputs/ablation_frame120_tgs.png",
+      "l1_error": 0.24183137714862823
+    },
+    "no_gate": {
+      "path": "tgs_toy_outputs/ablation_frame120_no_gate.png",
+      "l1_error": 0.24182911217212677
+    },
+    "no_ncf": {
+      "path": "tgs_toy_outputs/ablation_frame120_no_ncf.png",
+      "l1_error": 0.2964327037334442
+    }
+  }
+}

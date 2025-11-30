@@ -1,0 +1,45 @@
+\documentclass[tikz]{standalone}
+\usepackage{tikz}
+\usepackage{amsmath}
+\usetikzlibrary{positioning,shapes,arrows}
+
+\begin{document}
+\begin{tikzpicture}[scale=0.8]
+    % Grid background
+    \draw[step=0.5,gray,very thin] (0,0) grid (8,6);
+    
+    % RF field visualization (heat map style)
+    \foreach \x in {1,2,...,7} {
+        \foreach \y in {1,2,...,5} {
+            \pgfmathsetmacro{\intensity}{0.3 + 0.7*exp(-0.5*((\x-3)^2 + (\y-3)^2))}
+            \fill[red!\intensity!yellow, opacity=0.6] (\x-0.4,\y-0.4) rectangle (\x+0.4,\y+0.4);
+        }
+    }
+    
+    % Motion vectors (arrows)
+    \foreach \x in {1,2,...,7} {
+        \foreach \y in {1,2,...,5} {
+            \pgfmathsetmacro{\dx}{0.3*cos(30*(\x+\y))}
+            \pgfmathsetmacro{\dy}{0.3*sin(30*(\x+\y))}
+            \draw[->, thick, blue] (\x,\y) -- (\x+\dx,\y+\dy);
+        }
+    }
+    
+    % Tracked trajectory
+    \draw[thick, green, line width=2pt] (1.5,2.5) -- (2.8,3.2) -- (4.1,3.8) -- (5.4,4.1) -- (6.7,4.3);
+    \foreach \pos in {(1.5,2.5), (2.8,3.2), (4.1,3.8), (5.4,4.1), (6.7,4.3)} {
+        \fill[green] \pos circle (0.08);
+    }
+    
+    % Object detection box
+    \draw[thick, purple, dashed] (5.8,3.6) rectangle (7.2,4.8);
+    
+    % Labels
+    \node[below] at (4,-0.5) {Dense RF Correspondence Field with Tracked Trajectory};
+    \node[right] at (8.5,5) {\color{red}RF Intensity};
+    \node[right] at (8.5,4.5) {\color{blue}Motion Vectors};
+    \node[right] at (8.5,4) {\color{green}Tracked Path};
+    \node[right] at (8.5,3.5) {\color{purple}Detected Object};
+    
+\end{tikzpicture}
+\end{document}
